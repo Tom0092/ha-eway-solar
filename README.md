@@ -38,12 +38,31 @@ so far. If Energy today still drops in the evening, please
 
 ### Switching from the original
 
-Your inverter, entities and history stay, because the domain and the IDs are
-the same. Do **not** delete the inverter under Devices & Services.
+The domain and the IDs are the same, so your entities and their history carry
+over. How to switch depends on what installed the original.
 
-1. In HACS, remove the original repository.
-2. Add this one as described in [step 4](#4-add-the-integration) and download it.
-3. Restart Home Assistant.
+**Marketplace** (built into Home Assistant since 2026.11). It keeps the original
+installed for as long as an inverter is set up, so the inverter has to be
+removed and added again:
+
+1. Create a backup, then open the original under Settings → Marketplace and
+   choose ⋮ → Uninstall → **Delete and uninstall**.
+2. Install this one as described in [step 4](#4-add-the-integration).
+3. Restart Home Assistant and add your inverters again, straight away: Home
+   Assistant forgets removed entities after 30 days.
+
+Entity IDs, and names you gave the entities, come back when an inverter is
+added again. Until then its entities are missing from your dashboards.
+
+**HACS** (before 2026.11):
+
+1. Remove the original repository. HACS warns that the integration is
+   configured: choose **Ignore**, do not delete the inverter.
+2. Add this one as described in [step 4](#4-add-the-integration), download it
+   and restart Home Assistant.
+
+**Copied by hand:** nothing to remove. Install this one as described in
+[step 4](#4-add-the-integration) and restart Home Assistant.
 
 > **With two or more panels, Energy total jumps up once** after the switch, by
 > the lifetime yield of the panels that were missing. The Energy dashboard
@@ -157,8 +176,13 @@ Either power-cycle it, or drop its TCP state at the router
 
 ### 4. Add the integration
 
-HACS → ⋮ → Custom repositories → `https://github.com/Tom0092/ha-eway-solar`,
-type Integration. Download it, then restart Home Assistant.
+Settings → Marketplace → **Add from link** →
+`https://github.com/Tom0092/ha-eway-solar`. Open it in the list, install it,
+then restart Home Assistant. The Marketplace asks you to connect a GitHub
+account first; it needs one for every repository added from a link.
+
+Before Home Assistant 2026.11 this was HACS → ⋮ → Custom repositories, with the
+same address and type Integration.
 
 Once the inverter reaches your broker it shows up under Settings → Devices &
 Services → **Discovered**; confirm it there. Several inverters on one broker
