@@ -16,7 +16,8 @@
       }
     },
     "error": {
-      "not_discovered": "No telemetry seen. The inverter is not publishing to this broker yet."
+      "not_discovered": "No telemetry seen. The inverter is not publishing to this broker yet.",
+      "invalid_name": "The model and serial number may only contain letters, digits, dots, hyphens and underscores."
     },
     "abort": {
       "mqtt_unavailable": "The MQTT integration is not configured. Set it up first.",

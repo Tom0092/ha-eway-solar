@@ -1,12 +1,15 @@
 """The diagnostics download."""
 import json
 
+import pytest
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.components.diagnostics import (
-    get_diagnostics_for_config_entry,
-)
 
 from .test_sensor import SERIAL, channel, send, setup
+
+# The helper is not part of the test package for older Home Assistant versions.
+get_diagnostics_for_config_entry = pytest.importorskip(
+    "pytest_homeassistant_custom_component.components.diagnostics"
+).get_diagnostics_for_config_entry
 
 
 async def test_diagnostics_show_recent_messages_and_trackers(

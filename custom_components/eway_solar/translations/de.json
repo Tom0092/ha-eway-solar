@@ -16,7 +16,8 @@
       }
     },
     "error": {
-      "not_discovered": "Keine Telemetrie empfangen. Der Wechselrichter sendet noch nicht an diesen Broker."
+      "not_discovered": "Keine Telemetrie empfangen. Der Wechselrichter sendet noch nicht an diesen Broker.",
+      "invalid_name": "Modell und Seriennummer dürfen nur Buchstaben, Ziffern, Punkte, Binde- und Unterstriche enthalten."
     },
     "abort": {
       "mqtt_unavailable": "Die MQTT-Integration ist nicht eingerichtet. Richte sie zuerst ein.",

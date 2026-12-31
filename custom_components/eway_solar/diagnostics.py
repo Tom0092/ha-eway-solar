@@ -30,7 +30,9 @@ async def async_get_config_entry_diagnostics(
             ch: {"day": str(d.day), "value": d.value}
             for ch, d in runtime.get("daily", {}).items()
         },
-        "energy_total_per_channel": dict(runtime.get("lifetime", {})),
+        "energy_total_per_channel": {
+            ch: total.value for ch, total in runtime.get("lifetime", {}).items()
+        },
         "sensors": {
             key: ent.native_value for key, ent in runtime.get("entities", {}).items()
         },

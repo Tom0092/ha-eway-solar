@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections import deque
 
 from homeassistant.components import mqtt
 from homeassistant.components.sensor import RestoreSensor, SensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_call_later, async_track_time_change
@@ -32,6 +34,7 @@ from .const import (
     data_topic,
     describe_fault,
 )
+from .telemetry import MAX_CHANNELS, DailyYield, LifetimeYield, parse_message
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -54,15 +57,39 @@ async def async_setup_entry(
     entities: dict[str, EwaySensor] = {}
     for key, (field, name, unit, dcl, scl, icon) in DEVICE_SENSORS.items():
         entities[key] = _sensor(field, serial, device, key, name, unit, dcl, scl, icon)
+    # Total across all channels: the device never reports this itself, and it
+    # is the figure most dashboards want.
+    entities["power_total"] = EwaySensor(serial, device, "power_total", "Solar power",
+                                         "W", "power", "measurement", None)
+    # A readable fault line covering every channel, so you do not have to know
+    # which panel to look at or what a bare integer means.
+    entities["fault"] = EwaySensor(serial, device, "fault", "Fault",
+                                   None, None, None, "mdi:alert-circle-outline")
+
+    def _channel_sensors(ch: int) -> list[EwaySensor]:
+        new = {
+            f"ch{ch}_{key}": _sensor(field, serial, device, f"ch{ch}_{key}",
+                                     f"Panel {ch} {suffix}", unit, dcl, scl, icon)
+            for key, (field, suffix, unit, dcl, scl, icon) in CHANNEL_SENSORS.items()
+        }
+        entities.update(new)
+        return list(new.values())
+
+    # Channels seen before a restart come back at once. Waiting for a message
+    # would leave them unavailable until sunrise after a restart at night.
+    known_channels = _registered_channels(hass, entry, serial)
+    for ch in known_channels:
+        _channel_sensors(ch)
     async_add_entities(entities.values())
 
     # For the diagnostics download: the latest messages as they arrived, and
     # what was made of them.
     recent: deque[dict] = deque(maxlen=RECENT_MESSAGES)
 
-    known_channels: set[int] = set()
     daily: dict[int, DailyYield] = {}
-    lifetime: dict[int, float] = {}
+    lifetime: dict[int, LifetimeYield] = {}
+    last_faults: list[tuple[int, int | str]] = []
+    unreadable = False
     cancel_quiet: CALLBACK_TYPE | None = None
 
     @callback
@@ -74,16 +101,21 @@ async def async_setup_entry(
 
     @callback
     def _on_message(msg: mqtt.ReceiveMessage) -> None:
-        nonlocal cancel_quiet
-        _LOGGER.debug("message on %s (%d bytes)", msg.topic, len(msg.payload or b""))
+        nonlocal cancel_quiet, last_faults, unreadable
         try:
-            payload = json.loads(msg.payload)
-        except (ValueError, TypeError):
-            _LOGGER.warning("Unparseable payload on %s", msg.topic)
+            payload = parse_message(msg.payload)
+        except ValueError as err:
+            # Once, not every minute: whatever sends this will keep doing so.
+            if not unreadable:
+                _LOGGER.warning("Ignoring unreadable messages on %s: %s", msg.topic, err)
+            unreadable = True
+            recent.append({"received": dt_util.utcnow().isoformat(),
+                           "unreadable": msg.payload[:400]})
             return
-        recent.append({"received": dt_util.utcnow().isoformat(), "payload": payload})
-        if isinstance(payload, dict):
-            payload = [payload]
+        unreadable = False
+        # As it was sent, including fields this integration does not know.
+        recent.append({"received": dt_util.utcnow().isoformat(),
+                       "payload": json.loads(msg.payload)})
         if not payload:
             return
 
@@ -96,99 +128,74 @@ async def async_setup_entry(
         # added later shows up without reconfiguring anything.
         new: list[EwaySensor] = []
         for obj in payload:
-            ch = int(obj.get("sort", 1))
-            if ch in known_channels:
-                continue
-            known_channels.add(ch)
-            for key, (field, suffix, unit, dcl, scl, icon) in CHANNEL_SENSORS.items():
-                ent = _sensor(field, serial, device, f"ch{ch}_{key}",
-                              f"Panel {ch} {suffix}", unit, dcl, scl, icon)
-                entities[f"ch{ch}_{key}"] = ent
-                new.append(ent)
+            if obj["sort"] not in known_channels:
+                known_channels.add(obj["sort"])
+                new += _channel_sensors(obj["sort"])
         if new:
             async_add_entities(new)
 
-        for obj in payload:
-            ch = int(obj.get("sort", 1))
-            for key, (field, *_rest) in CHANNEL_SENSORS.items():
-                ent = entities.get(f"ch{ch}_{key}")
-                if ent is not None and field in obj:
-                    ent.set_value(obj[field])
-
-        # The daily counter can fall back to zero before the day is over, so
-        # each channel goes through a DailyYield before summing. The lifetime
-        # counter is simply never allowed to fall: "Energy total" is
-        # total_increasing, and Home Assistant takes any drop of more than 10%
-        # as a meter reset, so one short or zeroed message would make the
-        # Energy dashboard count the whole lifetime yield again once the real
-        # value returns.
+        # Both energy counters go through a tracker per channel that keeps them
+        # from falling: the daily one can drop to zero before the day is over,
+        # and "Energy total" is total_increasing, where Home Assistant takes any
+        # drop of more than 10% as a meter reset and would count the whole
+        # lifetime yield again once the real value returns.
         today = dt_util.now().date()
         for obj in payload:
-            ch = int(obj.get("sort", 1))
-            if obj.get("genPowerToDay") is not None:
-                daily.setdefault(ch, DailyYield()).update(
-                    float(obj["genPowerToDay"]), today)
-            if obj.get("genPowerTotal") is not None:
-                lifetime[ch] = max(lifetime.get(ch, 0.0), float(obj["genPowerTotal"]))
-
-        # Summed over every channel seen (today, for the daily counter), not
-        # just this payload, so a channel missing from one message dents neither.
-        summed = {
-            "genPowerToDay": [d.value for d in daily.values() if d.day == today],
-            "genPowerTotal": list(lifetime.values()),
+            ch = obj["sort"]
+            if "genPowerToDay" in obj:
+                daily.setdefault(ch, DailyYield()).update_on(today, obj["genPowerToDay"])
+            if "genPowerTotal" in obj:
+                lifetime.setdefault(ch, LifetimeYield()).update(obj["genPowerTotal"])
+        counted = {
+            "genPowerToDay": {ch: d.value for ch, d in daily.items()
+                              if d.day == today and d.value is not None},
+            "genPowerTotal": {ch: t.value for ch, t in lifetime.items()
+                              if t.value is not None},
         }
 
-        # The energy counters are per channel and have to be summed; the rest of
-        # DEVICE_SENSORS (grid voltage, frequency, rssi, operating time, errCode) genuinely
-        # describes the whole inverter and still comes from the first object.
+        for obj in payload:
+            ch = obj["sort"]
+            for key, (field, *_rest) in CHANNEL_SENSORS.items():
+                value = counted[field].get(ch) if field in counted else obj.get(field)
+                if value is not None:
+                    entities[f"ch{ch}_{key}"].set_value(value)
+
+        # The energy counters are summed over every channel seen (today, for the
+        # daily one), not just this message, so a channel missing from one
+        # message dents neither. The rest of DEVICE_SENSORS (grid voltage,
+        # frequency, rssi, operating time, errCode) genuinely describes the
+        # whole inverter and comes from the first object.
         first = payload[0]
         for key, (field, *_rest) in DEVICE_SENSORS.items():
             if field in SUMMED_DEVICE_FIELDS:
-                if summed[field]:
-                    entities[key].set_value(round(sum(summed[field]), 3))
+                if counted[field]:
+                    entities[key].set_value(round(sum(counted[field].values()), 3))
             elif field in first:
                 entities[key].set_value(first[field])
 
-        # Total across all channels: the device never reports this itself, and
-        # it is the figure the Energy dashboard and most dashboards want.
-        total = sum(float(o.get("genPower") or 0) for o in payload)
-        ent = entities.get("power_total")
-        if ent is None:
-            ent = EwaySensor(serial, device, "power_total", "Solar power",
-                             "W", "power", "measurement", None)
-            entities["power_total"] = ent
-            async_add_entities([ent])
-        ent.set_value(round(total, 2))
+        entities["power_total"].set_value(
+            round(sum(o.get("genPower", 0) for o in payload), 2))
 
-        # A readable fault line covering every channel, so you do not have to
-        # know which panel to look at or what a bare integer means.
-        faults = [(int(o.get("sort", 1)), o["errCode"])
-                  for o in payload if int(o.get("errCode", 0) or 0)]
-        ent = entities.get("fault")
-        if ent is None:
-            ent = EwaySensor(serial, device, "fault", "Fault",
-                             None, None, None, "mdi:alert-circle-outline")
-            entities["fault"] = ent
-            async_add_entities([ent])
-        ent.set_value(
+        faults = [(o["sort"], o["errCode"]) for o in payload
+                  if o.get("errCode") not in (None, 0, "0", "")]
+        entities["fault"].set_value(
             "; ".join(f"panel {ch}: {describe_fault(c)}" for ch, c in faults)
             if faults else "OK"
         )
-        if faults:
+        if faults and faults != last_faults:
             # Logged loudly with the raw payload: matching these numbers against
             # whatever the Easy PV app calls them at the same moment is the only
-            # route to a real code table, since the vendor publishes none.
+            # route to a real code table, since the vendor publishes none. Only
+            # when the fault changes, as it is repeated with every message.
             _LOGGER.warning(
-                "Eway %s reported a fault: %s (raw: %s)", serial,
+                "Eway %s reported a fault: %s (raw: %r)", serial,
                 ", ".join(f"panel {ch} code {c}" for ch, c in faults),
                 msg.payload[:400],
             )
+        last_faults = faults
 
     hass.data[DOMAIN][entry.entry_id].update(
         messages=recent, daily=daily, lifetime=lifetime, entities=entities)
-
-    unsub = await mqtt.async_subscribe(hass, topic, _on_message)
-    entry.async_on_unload(unsub)
 
     @callback
     def _cancel_quiet() -> None:
@@ -196,6 +203,11 @@ async def async_setup_entry(
             cancel_quiet()
 
     entry.async_on_unload(_cancel_quiet)
+    # Counts from here too, in case Home Assistant starts while it is dark.
+    cancel_quiet = async_call_later(hass, OFFLINE_AFTER, _went_quiet)
+
+    unsub = await mqtt.async_subscribe(hass, topic, _on_message)
+    entry.async_on_unload(unsub)
 
     # At midnight today's counters start again from zero, rather than showing
     # yesterday's yield until the inverter wakes up after sunrise.
@@ -210,38 +222,21 @@ async def async_setup_entry(
     _LOGGER.debug("Subscribed to %s (unsub=%r)", topic, unsub)
 
 
+def _registered_channels(hass: HomeAssistant, entry: ConfigEntry, serial: str) -> set[int]:
+    """Channels this inverter already has entities for."""
+    pattern = re.compile(rf"eway_{re.escape(serial)}_ch([0-9]+)_power")
+    found = (
+        pattern.fullmatch(ent.unique_id)
+        for ent in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+    )
+    return {int(m[1]) for m in found if m and int(m[1]) <= MAX_CHANNELS}
+
+
 def _sensor(field: str, *args) -> EwaySensor:
     """An EnergySensor for the two energy counters, a plain EwaySensor otherwise."""
     if field in SUMMED_DEVICE_FIELDS:
         return EnergySensor(*args, daily=field == "genPowerToDay")
     return EwaySensor(*args)
-
-
-class DailyYield:
-    """One channel's genPowerToDay, kept from falling back during the day.
-
-    The inverter starts this counter from zero when it powers up at sunrise.
-    Some units also send a last message or two with the counter at zero as
-    the panel voltage fades at dusk, so "Energy today" read 0 all evening, on
-    some inverters of an installation and not on others.
-
-    So within one local calendar day the value only ever rises; the first
-    message of a new day starts afresh. A real mid-day reset of the device
-    counter cannot be told apart from such a glitch (the payload carries no
-    boot counter: "duration" is lifetime operating time, not uptime), so the
-    displayed value then holds until the new count overtakes it. That
-    under-reports, but never shows a value the day did not reach.
-    """
-
-    def __init__(self) -> None:
-        self.day = None
-        self.value = 0.0
-
-    def update(self, raw: float, today) -> None:
-        if today != self.day:
-            self.day, self.value = today, raw
-        elif raw > self.value:
-            self.value = raw
 
 
 class EwaySensor(SensorEntity):
