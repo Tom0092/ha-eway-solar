@@ -35,10 +35,11 @@ What is different from the original:
 - "Uptime" is now called "Operating time", because that is what it measures.
   Existing entities keep their IDs.
 
-**Not confirmed yet:** the protection against the zero at dusk passes its
-tests, but the zero is rare and nobody has confirmed the fix on a real inverter
-so far. If Energy today still drops in the evening, please
-[send the diagnostics](#reporting-a-problem).
+**The zero at dusk** has been seen on a real two-panel VN2T08EU, and the
+protection held: on 31 December 2026 the inverter restarted as the light faded
+and its last messages reported 0 Wh for both panels, while Energy today kept its
+value. That is one inverter on one evening. If Energy today still drops on
+yours, please [send the diagnostics](#reporting-a-problem).
 
 ### Switching from the original
 
@@ -242,7 +243,8 @@ a small custom broker. Contributions welcome.
 
 One object per MPPT channel. `genPower` W, `genPowerToDay` Wh,
 `genPowerTotal` kWh, `duration` seconds of operation over the inverter's
-life (it does not restart from zero each morning). Note `inputVoltage` but
+life (it does not restart from zero each morning, but falls back by up to an
+hour when the inverter restarts). Note `inputVoltage` but
 `InputCurrent` — the capitalisation really is inconsistent.
 
 The device also **subscribes** to `info/get`, `ota/get`, `function/get`,
