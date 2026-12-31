@@ -1,7 +1,8 @@
 """Diagnostics download: the latest raw messages and what was made of them.
 
 Matching what the inverter sent against what the sensors show is how the
-dusk zero (#3) was told apart from a bug, and until now it took a broker log.
+dusk zero (Dreadmond/ha-eway-solar#3) was told apart from a bug, and until now
+it took a broker log.
 """
 from __future__ import annotations
 
