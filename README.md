@@ -25,6 +25,9 @@ What is different from the original:
   voltage become unavailable, instead of showing their last value all night.
 - Several inverters on one broker are each discovered on their own.
 - New: energy per panel, a diagnostics download and a German translation.
+- Broken messages are ignored, and other devices are not offered as inverters.
+  When an energy counter suddenly jumps, the new value only counts once the
+  inverter has repeated it, so a single wrong reading does not stay for good.
 - "Uptime" is now called "Operating time", because that is what it measures.
   Existing entities keep their IDs.
 
@@ -98,13 +101,40 @@ openssl req -x509 -newkey rsa:2048 -keyout key.pem -out cert.pem -days 3650 -nod
   -addext "subjectAltName=DNS:inverter-mqtt-en.easycharging-tech.com"
 ```
 
+The inverter logs in with credentials only the vendor knows, so this listener
+has to let everyone in. **Limit what they may do there.** Without the access
+list below, anyone on your network can control whatever else uses the broker,
+Zigbee2MQTT for example, and send the inverter reset or firmware commands.
+
+For Mosquitto, in `mosquitto.conf`:
+
 ```
+per_listener_settings true
+
 listener 8883
 certfile /path/cert.pem
 keyfile  /path/key.pem
 require_certificate false
 allow_anonymous true
+acl_file /path/eway.acl
 ```
+
+and in `eway.acl`:
+
+```
+pattern write /+/+/data/post
+pattern write /+/+/will/post
+pattern read  /+/+/+/get
+```
+
+> **`per_listener_settings` changes your other listeners too.** Each one then
+> needs its own `allow_anonymous false` and `password_file`, also the one Home
+> Assistant uses. Put the line at the top of the file and check that a login
+> without a password is refused there.
+
+On other brokers, set up the same rules: clients on this listener may publish
+to `/+/+/data/post` and `/+/+/will/post`, subscribe to `/+/+/+/get`, and
+nothing else. If your router can do it, let only the inverter reach port 8883.
 
 > **Do not set `cafile`.** On the server side that asks for a *client*
 > certificate, and the handshake dies with a bare
@@ -165,7 +195,8 @@ life (it does not restart from zero each morning). Note `inputVoltage` but
 The device also **subscribes** to `info/get`, `ota/get`, `function/get`,
 `reset/get`, `property/get` and `ct/get`. Those are command channels and this
 integration never writes to them. Publishing to `reset` or `function` blind
-could reconfigure or factory-reset your inverter.
+could reconfigure or factory-reset your inverter. This is why the broker should
+not let just anyone publish, see [step 1](#1-a-tls-listener-on-your-mqtt-broker).
 
 ## Reporting a problem
 
