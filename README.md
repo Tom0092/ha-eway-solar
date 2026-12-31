@@ -7,6 +7,46 @@ app from EasyCharging.
 Per-panel power, voltage, current and temperature; grid voltage and frequency;
 energy today and lifetime; WiFi signal, operating time and error code.
 
+## About this fork
+
+This is a maintained continuation of
+[Dreadmond/ha-eway-solar](https://github.com/Dreadmond/ha-eway-solar), which
+has had no changes since July 2026. Finding the way in and writing the
+original integration was Dreadmond's work; please report problems with this
+version [here](https://github.com/Tom0092/ha-eway-solar/issues), not there.
+
+What is different from the original:
+
+- **Energy today** and **Energy total** add up all panels. The original reads
+  only the first one, so a two-panel inverter shows roughly half its yield.
+- Both counters hold their value when the inverter sends a zero at dusk, and
+  across a Home Assistant restart. Energy today starts again at midnight.
+- Ten minutes after the last message, power reads 0 W and live readings such as
+  voltage become unavailable, instead of showing their last value all night.
+- Several inverters on one broker are each discovered on their own.
+- New: energy per panel, a diagnostics download and a German translation.
+- "Uptime" is now called "Operating time", because that is what it measures.
+  Existing entities keep their IDs.
+
+**Not confirmed yet:** the protection against the zero at dusk passes its
+tests, but the zero is rare and nobody has confirmed the fix on a real inverter
+so far. If Energy today still drops in the evening, please
+[send the diagnostics](#reporting-a-problem).
+
+### Switching from the original
+
+Your inverter, entities and history stay, because the domain and the IDs are
+the same. Do **not** delete the inverter under Devices & Services.
+
+1. In HACS, remove the original repository.
+2. Add this one as described in [step 4](#4-add-the-integration) and download it.
+3. Restart Home Assistant.
+
+> **With two or more panels, Energy total jumps up once** after the switch, by
+> the lifetime yield of the panels that were missing. The Energy dashboard
+> counts that jump as energy produced in that hour. Correct it under Developer
+> Tools → Statistics by adjusting the sum of Energy total for that hour.
+
 ## Does this fit my inverter?
 
 If your inverter is monitored by the **Easy PV** app (`com.eway.easy_pv`, by
@@ -87,8 +127,8 @@ Either power-cycle it, or drop its TCP state at the router
 
 ### 4. Add the integration
 
-HACS → Custom repositories → this repo → Integration, then restart Home
-Assistant.
+HACS → ⋮ → Custom repositories → `https://github.com/Tom0092/ha-eway-solar`,
+type Integration. Download it, then restart Home Assistant.
 
 Once the inverter reaches your broker it shows up under Settings → Devices &
 Services → **Discovered**; confirm it there. Several inverters on one broker
@@ -145,4 +185,5 @@ holds it hostage.
 
 ## Licence
 
-MIT.
+MIT, see [LICENSE](LICENSE). Original integration by Matt Redmond
+([@Dreadmond](https://github.com/Dreadmond)).
