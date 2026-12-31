@@ -12,24 +12,36 @@ import logging
 import re
 from collections import deque
 
+from astral import Observer
+from astral.sun import elevation
 from homeassistant.components import mqtt
 from homeassistant.components.sensor import RestoreSensor, SensorEntity
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.event import async_call_later, async_track_time_change
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_time_change,
+    async_track_time_interval,
+)
 from homeassistant.util import dt as dt_util
 
 from .const import (
     CHANNEL_SENSORS,
     CONF_MODEL,
     CONF_SERIAL,
+    DAYLIGHT_CHECK,
+    DAYLIGHT_ELEVATION,
     DEVICE_SENSORS,
+    DIAGNOSTIC_FIELDS,
     DOMAIN,
     OFFLINE_AFTER,
     RECENT_MESSAGES,
+    SIGNAL_CONNECTION,
     SUMMED_DEVICE_FIELDS,
     data_topic,
     describe_fault,
@@ -46,31 +58,26 @@ async def async_setup_entry(
     serial = entry.data[CONF_SERIAL]
     topic = data_topic(model, serial)
 
-    device = DeviceInfo(
-        identifiers={(DOMAIN, serial)},
-        name=f"Eway {model}",
-        manufacturer="EasyCharging",
-        model=model,
-        serial_number=serial,
-    )
+    device = device_info(model, serial)
+    runtime = hass.data[DOMAIN][entry.entry_id]
 
     entities: dict[str, EwaySensor] = {}
-    for key, (field, name, unit, dcl, scl, icon) in DEVICE_SENSORS.items():
-        entities[key] = _sensor(field, serial, device, key, name, unit, dcl, scl, icon)
+    for key, (field, unit, dcl, scl, icon) in DEVICE_SENSORS.items():
+        entities[key] = _sensor(field, serial, device, key, unit, dcl, scl, icon)
     # Total across all channels: the device never reports this itself, and it
     # is the figure most dashboards want.
-    entities["power_total"] = EwaySensor(serial, device, "power_total", "Solar power",
-                                         "W", "power", "measurement", None)
+    entities["power_total"] = EwaySensor(serial, device, "power_total", "W", "power",
+                                         "measurement", None)
     # A readable fault line covering every channel, so you do not have to know
     # which panel to look at or what a bare integer means.
-    entities["fault"] = EwaySensor(serial, device, "fault", "Fault",
-                                   None, None, None, "mdi:alert-circle-outline")
+    entities["fault"] = EwaySensor(serial, device, "fault", None, None, None,
+                                   "mdi:alert-circle-outline")
 
     def _channel_sensors(ch: int) -> list[EwaySensor]:
         new = {
-            f"ch{ch}_{key}": _sensor(field, serial, device, f"ch{ch}_{key}",
-                                     f"Panel {ch} {suffix}", unit, dcl, scl, icon)
-            for key, (field, suffix, unit, dcl, scl, icon) in CHANNEL_SENSORS.items()
+            f"ch{ch}_{key}": _sensor(field, serial, device, key, unit, dcl, scl, icon,
+                                     panel=ch)
+            for key, (field, unit, dcl, scl, icon) in CHANNEL_SENSORS.items()
         }
         entities.update(new)
         return list(new.values())
@@ -91,13 +98,28 @@ async def async_setup_entry(
     last_faults: list[tuple[int, int | str]] = []
     unreadable = False
     cancel_quiet: CALLBACK_TYPE | None = None
+    quiet_in_daylight = False
+
+    @callback
+    def _set_connected(connected: bool) -> None:
+        if runtime.get("connected") is not connected:
+            runtime["connected"] = connected
+            async_dispatcher_send(hass, SIGNAL_CONNECTION.format(entry.entry_id))
 
     @callback
     def _went_quiet(_now) -> None:
-        nonlocal cancel_quiet
+        nonlocal cancel_quiet, quiet_in_daylight
         cancel_quiet = None
+        _set_connected(False)
+        quiet_in_daylight = _is_daylight(hass)
         for ent in entities.values():
-            ent.went_quiet()
+            ent.went_quiet(quiet_in_daylight)
+
+    @callback
+    def _check_daylight(_now) -> None:
+        """Night falls, or the day begins, while the inverter is silent."""
+        if runtime.get("connected") is False and _is_daylight(hass) != quiet_in_daylight:
+            _went_quiet(_now)
 
     @callback
     def _on_message(msg: mqtt.ReceiveMessage) -> None:
@@ -123,6 +145,7 @@ async def async_setup_entry(
         if cancel_quiet is not None:
             cancel_quiet()
         cancel_quiet = async_call_later(hass, OFFLINE_AFTER, _went_quiet)
+        _set_connected(True)
 
         # Channels appear the first time the inverter reports them, so a panel
         # added later shows up without reconfiguring anything.
@@ -194,7 +217,7 @@ async def async_setup_entry(
             )
         last_faults = faults
 
-    hass.data[DOMAIN][entry.entry_id].update(
+    runtime.update(
         messages=recent, daily=daily, lifetime=lifetime, entities=entities)
 
     @callback
@@ -205,6 +228,8 @@ async def async_setup_entry(
     entry.async_on_unload(_cancel_quiet)
     # Counts from here too, in case Home Assistant starts while it is dark.
     cancel_quiet = async_call_later(hass, OFFLINE_AFTER, _went_quiet)
+    entry.async_on_unload(
+        async_track_time_interval(hass, _check_daylight, DAYLIGHT_CHECK))
 
     unsub = await mqtt.async_subscribe(hass, topic, _on_message)
     entry.async_on_unload(unsub)
@@ -222,6 +247,22 @@ async def async_setup_entry(
     _LOGGER.debug("Subscribed to %s (unsub=%r)", topic, unsub)
 
 
+def device_info(model: str, serial: str) -> DeviceInfo:
+    return DeviceInfo(
+        identifiers={(DOMAIN, serial)},
+        name=f"Eway {model}",
+        manufacturer="EasyCharging",
+        model=model,
+        serial_number=serial,
+    )
+
+
+def _is_daylight(hass: HomeAssistant) -> bool:
+    """Whether the sun is high enough that the inverter should be running."""
+    where = Observer(hass.config.latitude, hass.config.longitude, hass.config.elevation)
+    return elevation(where, dt_util.utcnow()) > DAYLIGHT_ELEVATION
+
+
 def _registered_channels(hass: HomeAssistant, entry: ConfigEntry, serial: str) -> set[int]:
     """Channels this inverter already has entities for."""
     pattern = re.compile(rf"eway_{re.escape(serial)}_ch([0-9]+)_power")
@@ -232,20 +273,28 @@ def _registered_channels(hass: HomeAssistant, entry: ConfigEntry, serial: str) -
     return {int(m[1]) for m in found if m and int(m[1]) <= MAX_CHANNELS}
 
 
-def _sensor(field: str, *args) -> EwaySensor:
+def _sensor(field: str, *args, **kwargs) -> EwaySensor:
     """An EnergySensor for the two energy counters, a plain EwaySensor otherwise."""
     if field in SUMMED_DEVICE_FIELDS:
-        return EnergySensor(*args, daily=field == "genPowerToDay")
-    return EwaySensor(*args)
+        return EnergySensor(*args, daily=field == "genPowerToDay", **kwargs)
+    sensor = EwaySensor(*args, **kwargs)
+    if field in DIAGNOSTIC_FIELDS:
+        sensor._attr_entity_category = EntityCategory.DIAGNOSTIC
+    return sensor
 
 
 class EwaySensor(SensorEntity):
     _attr_has_entity_name = True
     _attr_should_poll = False
 
-    def __init__(self, serial, device, key, name, unit, dcl, scl, icon):
-        self._attr_unique_id = f"eway_{serial}_{key}"
-        self._attr_name = name
+    def __init__(self, serial, device, key, unit, dcl, scl, icon, panel=None):
+        if panel is None:
+            self._attr_unique_id = f"eway_{serial}_{key}"
+            self._attr_translation_key = key
+        else:
+            self._attr_unique_id = f"eway_{serial}_ch{panel}_{key}"
+            self._attr_translation_key = f"panel_{key}"
+            self._attr_translation_placeholders = {"panel": str(panel)}
         self._attr_native_unit_of_measurement = unit
         self._attr_device_class = dcl
         self._attr_state_class = scl
@@ -254,14 +303,16 @@ class EwaySensor(SensorEntity):
         self._attr_native_value = None
 
     @callback
-    def went_quiet(self) -> None:
+    def went_quiet(self, daylight: bool) -> None:
         """The inverter has stopped publishing, which at dusk is all it does.
 
-        Power is then really zero rather than its last reading. The energy
-        counters and the operating time keep their value. Everything else is a
-        live reading that nothing measures any more, so it becomes unavailable.
+        Power is then really zero rather than its last reading. By day it is
+        the connection that is lost: the panels may well be delivering, and a
+        zero would look like bad weather. The energy counters and the operating
+        time keep their value. Everything else is a live reading that nothing
+        measures any more, so it becomes unavailable.
         """
-        if self.device_class == "power":
+        if self.device_class == "power" and not daylight:
             self.set_value(0)
         elif self.state_class != "total_increasing" and self.device_class != "duration":
             self._attr_available = False
@@ -292,8 +343,8 @@ class EnergySensor(EwaySensor, RestoreSensor):
     straight after a restart, rather than "unknown" until sunrise.
     """
 
-    def __init__(self, *args, daily: bool) -> None:
-        super().__init__(*args)
+    def __init__(self, *args, daily: bool, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
         self._daily = daily
         self._day = None
 

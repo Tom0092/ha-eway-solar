@@ -24,5 +24,62 @@
       "already_configured": "This inverter is already configured.",
       "invalid_discovery_info": "The message did not come from an inverter data topic."
     }
+  },
+  "entity": {
+    "binary_sensor": {
+      "connection": {
+        "name": "Connection"
+      }
+    },
+    "sensor": {
+      "power_total": {
+        "name": "Solar power"
+      },
+      "energy_today": {
+        "name": "Energy today"
+      },
+      "energy_total": {
+        "name": "Energy total"
+      },
+      "grid_voltage": {
+        "name": "Grid voltage"
+      },
+      "grid_frequency": {
+        "name": "Grid frequency"
+      },
+      "wifi_signal": {
+        "name": "WiFi signal"
+      },
+      "uptime": {
+        "name": "Operating time"
+      },
+      "error_code": {
+        "name": "Error code"
+      },
+      "fault": {
+        "name": "Fault"
+      },
+      "panel_power": {
+        "name": "Panel {panel} power"
+      },
+      "panel_voltage": {
+        "name": "Panel {panel} voltage"
+      },
+      "panel_current": {
+        "name": "Panel {panel} current"
+      },
+      "panel_temperature": {
+        "name": "Panel {panel} temperature"
+      },
+      "panel_error_code": {
+        "name": "Panel {panel} error code"
+      },
+      "panel_energy_today": {
+        "name": "Panel {panel} energy today"
+      },
+      "panel_energy_total": {
+        "name": "Panel {panel} energy total"
+      }
+    }
   }
 }

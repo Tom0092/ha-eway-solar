@@ -25,6 +25,7 @@ async def async_get_config_entry_diagnostics(
     runtime = hass.data[DOMAIN].get(entry.entry_id, {})
     return {
         "entry": async_redact_data(dict(entry.data), TO_REDACT),
+        "connected": runtime.get("connected"),
         "recent_messages": list(runtime.get("messages", [])),
         "energy_today_per_channel": {
             ch: {"day": str(d.day), "value": d.value}

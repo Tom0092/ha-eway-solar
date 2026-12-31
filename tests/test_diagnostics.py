@@ -28,6 +28,7 @@ async def test_diagnostics_show_recent_messages_and_trackers(
 
     assert diag["entry"]["model"] == "VN2T08EU-016212C"
     assert SERIAL not in json.dumps(diag)
+    assert diag["connected"] is True
     assert len(diag["recent_messages"]) == 10
     # Newest last: the dusk zero is there as the device sent it ...
     assert diag["recent_messages"][-1]["payload"][0]["genPowerToDay"] == 0

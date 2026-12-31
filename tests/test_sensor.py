@@ -27,8 +27,10 @@ def channel(sort, today, total):
 
 
 async def setup(hass):
-    # The daily counter follows the local calendar day, so pin the zone.
+    # The daily counter follows the local calendar day, so pin the zone, and
+    # with it the place, which decides whether it is dark.
     await hass.config.async_set_time_zone("Europe/Berlin")
+    hass.config.latitude, hass.config.longitude = 52.52, 13.4
     entry = MockConfigEntry(domain=DOMAIN, data={CONF_MODEL: MODEL, CONF_SERIAL: SERIAL})
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)

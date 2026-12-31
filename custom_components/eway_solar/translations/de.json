@@ -24,5 +24,62 @@
       "already_configured": "Dieser Wechselrichter ist bereits eingerichtet.",
       "invalid_discovery_info": "Die Nachricht kam nicht vom Daten-Topic eines Wechselrichters."
     }
+  },
+  "entity": {
+    "binary_sensor": {
+      "connection": {
+        "name": "Verbindung"
+      }
+    },
+    "sensor": {
+      "power_total": {
+        "name": "Solarleistung"
+      },
+      "energy_today": {
+        "name": "Ertrag heute"
+      },
+      "energy_total": {
+        "name": "Gesamtertrag"
+      },
+      "grid_voltage": {
+        "name": "Netzspannung"
+      },
+      "grid_frequency": {
+        "name": "Netzfrequenz"
+      },
+      "wifi_signal": {
+        "name": "WLAN-Signal"
+      },
+      "uptime": {
+        "name": "Betriebszeit"
+      },
+      "error_code": {
+        "name": "Fehlercode"
+      },
+      "fault": {
+        "name": "Störung"
+      },
+      "panel_power": {
+        "name": "Panel {panel} Leistung"
+      },
+      "panel_voltage": {
+        "name": "Panel {panel} Spannung"
+      },
+      "panel_current": {
+        "name": "Panel {panel} Strom"
+      },
+      "panel_temperature": {
+        "name": "Panel {panel} Temperatur"
+      },
+      "panel_error_code": {
+        "name": "Panel {panel} Fehlercode"
+      },
+      "panel_energy_today": {
+        "name": "Panel {panel} Ertrag heute"
+      },
+      "panel_energy_total": {
+        "name": "Panel {panel} Gesamtertrag"
+      }
+    }
   }
 }

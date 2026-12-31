@@ -26,23 +26,36 @@ def data_topic(model: str, serial: str) -> str:
 # without one it is taken to have gone quiet.
 OFFLINE_AFTER = timedelta(minutes=10)
 
+# Silence means something else at night than by day. Above this solar elevation
+# in degrees the inverter should be running, so it is a lost connection and the
+# power is unknown; below it the power really is zero. Measured on a VN2T08EU
+# over the eleven darkest days of the year: it was on the air from 1.3 degrees
+# in the morning and until 1.9 degrees in the evening at the latest.
+DAYLIGHT_ELEVATION = 5
+# How often a silent inverter is looked at again, as day turns into night.
+DAYLIGHT_CHECK = timedelta(minutes=5)
+
+# Dispatcher signal, sent when the inverter connects or goes quiet.
+SIGNAL_CONNECTION = "eway_solar_connection_{}"
+
 
 # Per-MPPT-channel measurements. The device reports one JSON object per channel
 # in a list, tagged with "sort".
-#   key: (json field, name suffix, unit, device_class, state_class, icon)
+#   key: (json field, unit, device_class, state_class, icon)
+# The names are in strings.json, under "panel_" and the key.
 CHANNEL_SENSORS = {
-    "power": ("genPower", "power", "W", "power", "measurement", None),
-    "voltage": ("inputVoltage", "voltage", "V", "voltage", "measurement", None),
+    "power": ("genPower", "W", "power", "measurement", None),
+    "voltage": ("inputVoltage", "V", "voltage", "measurement", None),
     # NB the firmware capitalises this one differently to every other field.
-    "current": ("InputCurrent", "current", "A", "current", "measurement", None),
-    "temperature": ("temperature", "temperature", "°C", "temperature", "measurement", None),
+    "current": ("InputCurrent", "A", "current", "measurement", None),
+    "temperature": ("temperature", "°C", "temperature", "measurement", None),
     # errCode is reported per channel, not once for the inverter, so a fault on
     # one panel alone is invisible if you only read the first object.
-    "error_code": ("errCode", "error code", None, None, None, "mdi:alert-circle-outline"),
+    "error_code": ("errCode", None, None, None, "mdi:alert-circle-outline"),
     # The energy counters are per channel too; the device-wide figures are
     # their sum. Per panel they show how differently oriented panels compare.
-    "energy_today": ("genPowerToDay", "energy today", "Wh", "energy", "total_increasing", None),
-    "energy_total": ("genPowerTotal", "energy total", "kWh", "energy", "total_increasing", None),
+    "energy_today": ("genPowerToDay", "Wh", "energy", "total_increasing", None),
+    "energy_total": ("genPowerTotal", "kWh", "energy", "total_increasing", None),
 }
 
 
@@ -69,18 +82,18 @@ def describe_fault(code) -> str:
     return f"Fault code {code} (meaning not published by the vendor)"
 
 # Whole-inverter measurements, taken from the first channel object since they
-# describe the AC side or the device as a whole.
+# describe the AC side or the device as a whole. The names are in strings.json.
 DEVICE_SENSORS = {
-    "grid_voltage": ("gridVoltage", "Grid voltage", "V", "voltage", "measurement", None),
-    "grid_frequency": ("gridFreq", "Grid frequency", "Hz", "frequency", "measurement", None),
-    "energy_today": ("genPowerToDay", "Energy today", "Wh", "energy", "total_increasing", None),
-    "energy_total": ("genPowerTotal", "Energy total", "kWh", "energy", "total_increasing", None),
-    "wifi_signal": ("rssi", "WiFi signal", "dBm", "signal_strength", "measurement", None),
+    "grid_voltage": ("gridVoltage", "V", "voltage", "measurement", None),
+    "grid_frequency": ("gridFreq", "Hz", "frequency", "measurement", None),
+    "energy_today": ("genPowerToDay", "Wh", "energy", "total_increasing", None),
+    "energy_total": ("genPowerTotal", "kWh", "energy", "total_increasing", None),
+    "wifi_signal": ("rssi", "dBm", "signal_strength", "measurement", None),
     # "duration" is the inverter's lifetime operating time, not the time since
     # it last started: it picks up in the morning where it stopped the evening
     # before. The key stays "uptime" so existing entities keep their IDs.
-    "uptime": ("duration", "Operating time", "s", "duration", "measurement", None),
-    "error_code": ("errCode", "Error code", None, None, None, "mdi:alert-circle-outline"),
+    "uptime": ("duration", "s", "duration", "measurement", None),
+    "error_code": ("errCode", None, None, None, "mdi:alert-circle-outline"),
 }
 
 # These two look device-wide but are reported PER MPPT CHANNEL, so they have to be
@@ -91,6 +104,10 @@ DEVICE_SENSORS = {
 # they are just too low, which is the worst way for it to be wrong.
 # Everything else in DEVICE_SENSORS really is identical across channels.
 SUMMED_DEVICE_FIELDS = {"genPowerToDay", "genPowerTotal"}
+
+# Listed under Diagnostic on the device page. "Fault" is not among them: it says
+# the same as the error codes in words, and is the one to look at.
+DIAGNOSTIC_FIELDS = {"rssi", "duration", "errCode"}
 
 # How many of the latest messages the diagnostics download includes. About
 # ten minutes' worth, enough to see the counters fall to zero at dusk.

@@ -5,7 +5,8 @@ range of reseller badges (Solarsys and others) and monitored by the **Easy PV**
 app from EasyCharging.
 
 Per-panel power, voltage, current and temperature; grid voltage and frequency;
-energy today and lifetime; WiFi signal, operating time and error code.
+energy today and lifetime; WiFi signal, operating time, error code and whether
+the inverter is connected.
 
 ## About this fork
 
@@ -21,10 +22,13 @@ What is different from the original:
   only the first one, so a two-panel inverter shows roughly half its yield.
 - Both counters hold their value when the inverter sends a zero at dusk, and
   across a Home Assistant restart. Energy today starts again at midnight.
-- Ten minutes after the last message, power reads 0 W and live readings such as
-  voltage become unavailable, instead of showing their last value all night.
+- Ten minutes after the last message, live readings such as voltage become
+  unavailable, instead of showing their last value all night. Power reads 0 W at
+  night and becomes unavailable by day, so
+  [an outage](#being-told-about-an-outage) does not look like bad weather.
 - Several inverters on one broker are each discovered on their own.
-- New: energy per panel, a diagnostics download and a German translation.
+- New: energy per panel, a connection sensor, a diagnostics download and a
+  German translation.
 - Broken messages are ignored, and other devices are not offered as inverters.
   When an energy counter suddenly jumps, the new value only counts once the
   inverter has repeated it, so a single wrong reading does not stay for good.
@@ -192,6 +196,31 @@ Settings → Devices & Services → Add Integration → **Eway Solar** works too
 listens on `/+/+/data/post` and picks up the model and serial itself, skipping
 inverters you have already added. If nothing turns up, the inverter is not
 reaching your broker — revisit step 3.
+
+## Being told about an outage
+
+At night the inverter is off, so **Connection** reads "Disconnected" every
+evening. That alone is no reason for a message. Solar power tells the two apart:
+once the sun is more than 5° above the horizon, silence makes it unavailable
+instead of 0 W. This automation reports an outage of an hour; put in your own
+entity ID:
+
+```yaml
+alias: Solar inverter silent
+triggers:
+  - trigger: state
+    entity_id: sensor.eway_vn2t08eu_016212c_solar_power
+    to: unavailable
+    for: "01:00:00"
+actions:
+  - action: persistent_notification.create
+    data:
+      title: Solar inverter
+      message: No data for an hour although the sun is up.
+```
+
+Panels covered in snow look the same, because the inverter gets its power from
+them. The position of the sun comes from the location set in Home Assistant.
 
 ## ⚠️ This stops the Easy PV app working
 
