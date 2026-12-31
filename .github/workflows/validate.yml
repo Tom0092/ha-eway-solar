@@ -7,12 +7,15 @@ on:
     - cron: "0 6 * * 1"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   hacs:
     name: HACS
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: hacs/action@main
         with:
           category: integration
@@ -21,18 +24,40 @@ jobs:
     name: Hassfest
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: home-assistant/actions/hassfest@master
 
   tests:
-    name: Tests
+    name: Tests (Home Assistant ${{ matrix.homeassistant }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest version hacs.json promises to support. Its acme package
+          # does not work with josepy 2 and does not say so.
+          - homeassistant: 2024.6.0
+            python: "3.12"
+            plugin: 0.13.132
+            extra: josepy<2
+          # Same as requirements_test.txt.
+          - homeassistant: 2026.2.3
+            python: "3.13"
+            plugin: 0.13.316
+          - homeassistant: 2026.10.4
+            python: "3.14"
+            plugin: 0.13.375
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
-          python-version: "3.13"
+          python-version: ${{ matrix.python }}
           cache: pip
-          cache-dependency-path: requirements_test.txt
-      - run: pip install -r requirements_test.txt
+          cache-dependency-path: .github/workflows/validate.yml
+      # The constraints keep packages at the versions this Home Assistant was
+      # released with; newer ones can break its test helpers.
+      - run: >
+          pip install
+          "pytest-homeassistant-custom-component==${{ matrix.plugin }}" ${{ matrix.extra && format('"{0}"', matrix.extra) }}
+          -c "https://raw.githubusercontent.com/home-assistant/core/${{ matrix.homeassistant }}/homeassistant/package_constraints.txt"
       - run: pytest
